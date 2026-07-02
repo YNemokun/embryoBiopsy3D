@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         # Keep in sync with [project] requires-python in pyproject.toml
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.13"]
 
     steps:
       - uses: actions/checkout@v7
