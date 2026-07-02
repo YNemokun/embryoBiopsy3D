@@ -10,7 +10,7 @@ from embryobiopsy3d.visualization.plotly_views import (
     _labels_3d,
     _node_lookup,
     _points_3d,
-    _rings_3d,
+    _points_3d_biopsy,
     _sphere_wireframe_traces,
     make_embryo_figure,
     make_lineage_figure,
@@ -173,15 +173,20 @@ def test_points_3d_uses_different_colors_for_euploid_and_aneuploid():
 
 
 # ---------------------------------------------------------------------------
-# _rings_3d
+# _points_3d_biopsy
 # ---------------------------------------------------------------------------
 
 
-def test_rings_3d_returns_hollow_marker_scatter():
+def test_points_3d_biopsy_returns_scatter3d():
     nodes = [_node("nodeid01"), _node("nodeid02")]
-    trace = _rings_3d(nodes, color="#1f77b4", size=14, name="First biopsy")
+    trace = _points_3d_biopsy(
+        nodes,
+        euploid_color="#ffffff",
+        aneuploid_color="#1f77b4",
+        size=14,
+        name="First biopsy",
+    )
     assert isinstance(trace, go.Scatter3d)
-    assert trace.marker.color == "rgba(0,0,0,0)"
     assert trace.name == "First biopsy"
 
 
