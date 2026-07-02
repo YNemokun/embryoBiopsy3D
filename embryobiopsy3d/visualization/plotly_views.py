@@ -49,6 +49,14 @@ def build_clade_colors(scene: EmbryoScene) -> dict[str, str]:
     Colors are assigned in BFS order (root first), so the same progenitor
     always gets the same color for a given scene regardless of how the
     function is called.
+
+    Args:
+        scene: Scene whose ``divides_erroneously`` nodes define the clades.
+
+    Returns:
+        Dict mapping each erroneous-division progenitor's UUID to a hex color
+        string drawn from :data:`CLADE_PALETTE`.  Empty when no mitotic errors
+        are present.
     """
     # scene.nodes is in BFS order; picking divides_erroneously in that order
     # gives a generation-stable assignment.
@@ -60,10 +68,12 @@ def build_clade_colors(scene: EmbryoScene) -> dict[str, str]:
 
 
 def _node_symbol_3d(node: SceneNode) -> str:
+    """Return the Plotly 3-D marker symbol for *node* (× for erroneous progenitors, ● otherwise)."""
     return _ERRONEOUS_SYMBOL_3D if node.divides_erroneously else _CIRCLE_3D
 
 
 def _node_symbol_2d(node: SceneNode) -> str:
+    """Return the Plotly 2-D marker symbol for *node* (× for erroneous progenitors, ● otherwise)."""
     return _ERRONEOUS_SYMBOL_2D if node.divides_erroneously else _CIRCLE_2D
 
 
@@ -71,18 +81,23 @@ def _node_face_color(
     node: SceneNode,
     clade_colors: Optional[dict[str, str]] = None,
 ) -> str:
-    """Resolve the fill color for a node.
+    """Resolve the fill color for a node marker.
 
-    Default mode
-    ------------
-    Aneuploid → ANEUPLOID_COLOR (red); everything else → EUPLOID_FACE (white).
+    In default mode, aneuploid cells use ``ANEUPLOID_COLOR`` (red) and all
+    others use ``EUPLOID_FACE`` (white).  In clade-color mode:
 
-    Clade-color mode  (clade_colors is not None)
-    --------------------------------------------
-    - Erroneous progenitor (×) → its own clade color.
-    - Aneuploid descendant with a known progenitor → that progenitor's clade color.
-    - Aneuploid with no progenitor (meiotic / direct) → ANEUPLOID_COLOR.
-    - Euploid → EUPLOID_FACE.
+    * Erroneous progenitor (×) → its own clade color.
+    * Aneuploid descendant with a known progenitor → that progenitor's clade color.
+    * Aneuploid with no progenitor (meiotic / direct) → ``ANEUPLOID_COLOR``.
+    * Euploid → ``EUPLOID_FACE``.
+
+    Args:
+        node: Scene node to color.
+        clade_colors: Optional progenitor-id → color mapping from
+            :func:`build_clade_colors`.  Pass ``None`` for the default scheme.
+
+    Returns:
+        A CSS color string.
     """
     if clade_colors:
         if node.divides_erroneously:
@@ -102,8 +117,22 @@ def _biopsy_face_color(
     aneuploid_color: str,
     clade_colors: Optional[dict[str, str]] = None,
 ) -> str:
-    """Biopsy variant: euploid cells keep the biopsy hue; aneuploid cells
-    use the clade color when clade mode is active."""
+    """Resolve the fill color for a biopsy node marker.
+
+    Euploid cells keep the biopsy hue (*euploid_color*); aneuploid cells use
+    *aneuploid_color* or, in clade mode, the progenitor's clade color.
+
+    Args:
+        node: Scene node to color.
+        euploid_color: Color string for euploid biopsy cells.
+        aneuploid_color: Fallback color string for aneuploid cells without a
+            clade assignment.
+        clade_colors: Optional progenitor-id → color mapping from
+            :func:`build_clade_colors`.
+
+    Returns:
+        A CSS color string.
+    """
     if clade_colors:
         if node.divides_erroneously:
             return clade_colors.get(node.id, aneuploid_color)
@@ -118,7 +147,16 @@ def _biopsy_face_color(
 def _clade_legend_entries_2d(
     scene: EmbryoScene, clade_colors: dict[str, str]
 ) -> list[go.Scatter]:
-    """Invisible scatter points that inject per-clade entries into the legend."""
+    """Return invisible 2-D scatter traces that inject per-clade legend entries.
+
+    Args:
+        scene: Source scene used to look up progenitor generation and index.
+        clade_colors: Progenitor-id → color mapping from :func:`build_clade_colors`.
+
+    Returns:
+        List of :class:`plotly.graph_objects.Scatter` traces with ``x=None``
+        and ``showlegend=True``, one per clade.
+    """
     traces = []
     # Build a fast id→node lookup for label generation.
     node_map = {n.id: n for n in scene.nodes}
@@ -150,7 +188,16 @@ def _clade_legend_entries_2d(
 def _clade_legend_entries_3d(
     scene: EmbryoScene, clade_colors: dict[str, str]
 ) -> list[go.Scatter3d]:
-    """Invisible 3-D scatter points that inject per-clade legend entries."""
+    """Return invisible 3-D scatter traces that inject per-clade legend entries.
+
+    Args:
+        scene: Source scene used to look up progenitor generation and index.
+        clade_colors: Progenitor-id → color mapping from :func:`build_clade_colors`.
+
+    Returns:
+        List of :class:`plotly.graph_objects.Scatter3d` traces with ``x=None``
+        and ``showlegend=True``, one per clade.
+    """
     traces = []
     node_map = {n.id: n for n in scene.nodes}
     for pid, color in clade_colors.items():
@@ -175,12 +222,25 @@ def _clade_legend_entries_3d(
 
 
 def _node_lookup(scene: EmbryoScene) -> dict[str, SceneNode]:
+    """Build a UUID → SceneNode lookup dict from *scene*."""
     return {node.id: node for node in scene.nodes}
 
 
 def _edge_trace_3d(
     scene: EmbryoScene, edge_ids, *, color: str, width: float, opacity: float
 ):
+    """Return a 3-D line trace connecting the provided edges.
+
+    Args:
+        scene: Source scene containing all node positions.
+        edge_ids: Iterable of :class:`~scene.SceneEdge` objects to draw.
+        color: Line color string.
+        width: Line width in pixels.
+        opacity: Line opacity in ``[0, 1]``.
+
+    Returns:
+        A :class:`plotly.graph_objects.Scatter3d` trace with ``mode="lines"``.
+    """
     nodes = _node_lookup(scene)
     xs, ys, zs = [], [], []
     for edge in edge_ids:
@@ -206,6 +266,18 @@ def _edge_trace_3d(
 def _edge_trace_2d(
     scene: EmbryoScene, edge_ids, *, color: str, width: float, opacity: float
 ):
+    """Return a 2-D line trace connecting the provided lineage edges.
+
+    Args:
+        scene: Source scene providing lineage layout coordinates.
+        edge_ids: Iterable of :class:`~scene.SceneEdge` objects to draw.
+        color: Line color string.
+        width: Line width in pixels.
+        opacity: Line opacity in ``[0, 1]``.
+
+    Returns:
+        A :class:`plotly.graph_objects.Scatter` trace with ``mode="lines"``.
+    """
     nodes = _node_lookup(scene)
     xs, ys = [], []
     for edge in edge_ids:
@@ -225,6 +297,15 @@ def _edge_trace_2d(
 
 
 def _format_node_hover(node: SceneNode) -> str:
+    """Build an HTML hover string for a single scene node.
+
+    Args:
+        node: The :class:`~scene.SceneNode` to describe.
+
+    Returns:
+        Multi-line HTML string (``"<br>"``-joined) for use as a Plotly
+        ``hovertemplate`` entry.
+    """
     if node.divides_erroneously:
         status = "euploid — divides erroneously"
     elif node.is_aneuploid:
@@ -257,6 +338,18 @@ def _points_3d(
     name: str,
     clade_colors: Optional[dict[str, str]] = None,
 ):
+    """Return a 3-D scatter trace for a collection of nodes coloured by aneuploid status.
+
+    Args:
+        nodes: Nodes to render as sphere points.
+        size: Marker size in pixels.
+        name: Legend label for the trace.
+        clade_colors: Optional mapping of progenitor cell ID to color string.
+            When provided, aneuploid cells are colored by their clade.
+
+    Returns:
+        A :class:`plotly.graph_objects.Scatter3d` trace with ``mode="markers"``.
+    """
     nodes = list(nodes)
     return go.Scatter3d(
         x=[node.x for node in nodes],
@@ -283,11 +376,23 @@ def _points_3d_biopsy(
     name: str,
     clade_colors: Optional[dict[str, str]] = None,
 ):
-    """Cell markers recolored and enlarged to indicate biopsy membership.
+    """Return a 3-D scatter trace for biopsy cells, recolored and enlarged.
 
-    In default mode, aneuploid cells use *aneuploid_color* and euploid cells use
-    *euploid_color*.  In clade mode, aneuploid cells are colored by their clade
-    while euploid cells retain *euploid_color* (the biopsy hue).
+    In default mode, aneuploid cells use *aneuploid_color* and euploid cells
+    use *euploid_color*.  In clade mode, aneuploid cells are colored by their
+    clade while euploid cells retain *euploid_color*.
+
+    Args:
+        nodes: Biopsy nodes to render.
+        euploid_color: Fill color for euploid biopsy cells.
+        aneuploid_color: Fallback fill color for aneuploid biopsy cells.
+        size: Marker size in pixels.
+        name: Legend label for the trace.
+        clade_colors: Optional progenitor-id → color mapping from
+            :func:`build_clade_colors`.
+
+    Returns:
+        A :class:`plotly.graph_objects.Scatter3d` trace with ``mode="markers"``.
     """
     nodes = list(nodes)
     colors = [
@@ -311,6 +416,16 @@ def _points_3d_biopsy(
 
 
 def _labels_3d(nodes: Iterable[SceneNode], *, text: str, color: str):
+    """Return a 3-D text trace labelling each node with *text*.
+
+    Args:
+        nodes: Nodes to label.
+        text: Label string placed at each node position.
+        color: Text color.
+
+    Returns:
+        A :class:`plotly.graph_objects.Scatter3d` trace with ``mode="text"``.
+    """
     nodes = list(nodes)
     return go.Scatter3d(
         x=[node.x for node in nodes],
@@ -325,6 +440,12 @@ def _labels_3d(nodes: Iterable[SceneNode], *, text: str, color: str):
 
 
 def _sphere_wireframe_traces():
+    """Return a list of 3-D line traces forming a faint unit-sphere wireframe.
+
+    Returns:
+        List of :class:`plotly.graph_objects.Scatter3d` traces — one per
+        longitude and latitude ring.
+    """
     traces = []
     longitudes = [-120, -60, 0, 60, 120]
     latitudes = [-60, -30, 0, 30, 60]
@@ -387,15 +508,22 @@ def make_embryo_figure(
     title: str = "Embryo",
     clade_colors: Optional[dict[str, str]] = None,
 ) -> go.Figure:
-    """Build an interactive 3D embryo view.
+    """Build an interactive 3-D embryo visualization from a scene.
 
-    Parameters
-    ----------
-    clade_colors : dict or None
-        When provided (use :func:`build_clade_colors` to create it), each
-        aneuploid clade is rendered in a distinct color so independent mitotic
-        errors can be counted visually.  Pass ``None`` for the default red/white
-        scheme.
+    Renders leaf cells on the unit sphere with a faint wireframe, optional
+    sibling edges, and biopsy ring markers when the scene contains a
+    :class:`~scene.SceneBiopsy`.
+
+    Args:
+        scene: Fully built :class:`~scene.EmbryoScene`.
+        title: Figure title shown above the plot.
+        clade_colors: When provided (build via :func:`build_clade_colors`),
+            each aneuploid clade is rendered in a distinct color so independent
+            mitotic errors can be counted visually.  Pass ``None`` for the
+            default red/white scheme.
+
+    Returns:
+        A :class:`plotly.graph_objects.Figure` ready for display or export.
     """
     figure = go.Figure()
     nodes = [node for node in scene.nodes if node.is_leaf and node.x is not None]
@@ -483,13 +611,21 @@ def make_lineage_figure(
     title: str = "Lineage tree",
     clade_colors: Optional[dict[str, str]] = None,
 ) -> go.Figure:
-    """Build a 2D lineage tree view.
+    """Build a 2-D lineage-tree visualization from a scene.
 
-    Parameters
-    ----------
-    clade_colors : dict or None
-        When provided, each aneuploid clade is rendered in a distinct color.
-        Build via :func:`build_clade_colors`.
+    Renders every cell as a marker at its ``(lineage_x, generation)`` position
+    with biopsy ring overlays and center labels when the scene contains a
+    :class:`~scene.SceneBiopsy`.
+
+    Args:
+        scene: Fully built :class:`~scene.EmbryoScene`.
+        title: Figure title shown above the plot.
+        clade_colors: When provided (build via :func:`build_clade_colors`),
+            each aneuploid clade is rendered in a distinct color.  Pass
+            ``None`` for the default red/white scheme.
+
+    Returns:
+        A :class:`plotly.graph_objects.Figure` ready for display or export.
     """
     figure = go.Figure()
     nodes = scene.nodes

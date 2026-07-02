@@ -1,6 +1,5 @@
 """Visualization helpers for embryo demos."""
 
-from .plotly_views import build_clade_colors
 from .scene import (
     EmbryoScene,
     ErrorMode,
@@ -16,7 +15,6 @@ from .scene import (
 __all__ = [
     "EmbryoScene",
     "ErrorMode",
-    "build_clade_colors",
     "build_demo_embryo",
     "build_demo_scene",
     "build_embryo_scene",
@@ -25,3 +23,10 @@ __all__ = [
     "scene_summary_rows",
     "serialize_scene",
 ]
+
+try:
+    from .plotly_views import build_clade_colors
+
+    __all__ += ["build_clade_colors"]
+except ImportError:
+    pass
