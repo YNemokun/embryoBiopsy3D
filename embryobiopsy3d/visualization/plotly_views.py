@@ -49,6 +49,14 @@ def build_clade_colors(scene: EmbryoScene) -> dict[str, str]:
     Colors are assigned in BFS order (root first), so the same progenitor
     always gets the same color for a given scene regardless of how the
     function is called.
+
+    Args:
+        scene: Scene whose ``divides_erroneously`` nodes define the clades.
+
+    Returns:
+        Dict mapping each erroneous-division progenitor's UUID to a hex color
+        string drawn from :data:`CLADE_PALETTE`.  Empty when no mitotic errors
+        are present.
     """
     # scene.nodes is in BFS order; picking divides_erroneously in that order
     # gives a generation-stable assignment.
@@ -60,10 +68,12 @@ def build_clade_colors(scene: EmbryoScene) -> dict[str, str]:
 
 
 def _node_symbol_3d(node: SceneNode) -> str:
+    """Return the Plotly 3-D marker symbol for *node* (× for erroneous progenitors, ● otherwise)."""
     return _ERRONEOUS_SYMBOL_3D if node.divides_erroneously else _CIRCLE_3D
 
 
 def _node_symbol_2d(node: SceneNode) -> str:
+    """Return the Plotly 2-D marker symbol for *node* (× for erroneous progenitors, ● otherwise)."""
     return _ERRONEOUS_SYMBOL_2D if node.divides_erroneously else _CIRCLE_2D
 
 
@@ -71,18 +81,23 @@ def _node_face_color(
     node: SceneNode,
     clade_colors: Optional[dict[str, str]] = None,
 ) -> str:
-    """Resolve the fill color for a node.
+    """Resolve the fill color for a node marker.
 
-    Default mode
-    ------------
-    Aneuploid → ANEUPLOID_COLOR (red); everything else → EUPLOID_FACE (white).
+    In default mode, aneuploid cells use ``ANEUPLOID_COLOR`` (red) and all
+    others use ``EUPLOID_FACE`` (white).  In clade-color mode:
 
-    Clade-color mode  (clade_colors is not None)
-    --------------------------------------------
-    - Erroneous progenitor (×) → its own clade color.
-    - Aneuploid descendant with a known progenitor → that progenitor's clade color.
-    - Aneuploid with no progenitor (meiotic / direct) → ANEUPLOID_COLOR.
-    - Euploid → EUPLOID_FACE.
+    * Erroneous progenitor (×) → its own clade color.
+    * Aneuploid descendant with a known progenitor → that progenitor's clade color.
+    * Aneuploid with no progenitor (meiotic / direct) → ``ANEUPLOID_COLOR``.
+    * Euploid → ``EUPLOID_FACE``.
+
+    Args:
+        node: Scene node to color.
+        clade_colors: Optional progenitor-id → color mapping from
+            :func:`build_clade_colors`.  Pass ``None`` for the default scheme.
+
+    Returns:
+        A CSS color string.
     """
     if clade_colors:
         if node.divides_erroneously:
@@ -102,8 +117,22 @@ def _biopsy_face_color(
     aneuploid_color: str,
     clade_colors: Optional[dict[str, str]] = None,
 ) -> str:
-    """Biopsy variant: euploid cells keep the biopsy hue; aneuploid cells
-    use the clade color when clade mode is active."""
+    """Resolve the fill color for a biopsy node marker.
+
+    Euploid cells keep the biopsy hue (*euploid_color*); aneuploid cells use
+    *aneuploid_color* or, in clade mode, the progenitor's clade color.
+
+    Args:
+        node: Scene node to color.
+        euploid_color: Color string for euploid biopsy cells.
+        aneuploid_color: Fallback color string for aneuploid cells without a
+            clade assignment.
+        clade_colors: Optional progenitor-id → color mapping from
+            :func:`build_clade_colors`.
+
+    Returns:
+        A CSS color string.
+    """
     if clade_colors:
         if node.divides_erroneously:
             return clade_colors.get(node.id, aneuploid_color)
@@ -118,7 +147,16 @@ def _biopsy_face_color(
 def _clade_legend_entries_2d(
     scene: EmbryoScene, clade_colors: dict[str, str]
 ) -> list[go.Scatter]:
-    """Invisible scatter points that inject per-clade entries into the legend."""
+    """Return invisible 2-D scatter traces that inject per-clade legend entries.
+
+    Args:
+        scene: Source scene used to look up progenitor generation and index.
+        clade_colors: Progenitor-id → color mapping from :func:`build_clade_colors`.
+
+    Returns:
+        List of :class:`plotly.graph_objects.Scatter` traces with ``x=None``
+        and ``showlegend=True``, one per clade.
+    """
     traces = []
     # Build a fast id→node lookup for label generation.
     node_map = {n.id: n for n in scene.nodes}
@@ -150,7 +188,16 @@ def _clade_legend_entries_2d(
 def _clade_legend_entries_3d(
     scene: EmbryoScene, clade_colors: dict[str, str]
 ) -> list[go.Scatter3d]:
-    """Invisible 3-D scatter points that inject per-clade legend entries."""
+    """Return invisible 3-D scatter traces that inject per-clade legend entries.
+
+    Args:
+        scene: Source scene used to look up progenitor generation and index.
+        clade_colors: Progenitor-id → color mapping from :func:`build_clade_colors`.
+
+    Returns:
+        List of :class:`plotly.graph_objects.Scatter3d` traces with ``x=None``
+        and ``showlegend=True``, one per clade.
+    """
     traces = []
     node_map = {n.id: n for n in scene.nodes}
     for pid, color in clade_colors.items():
@@ -329,11 +376,23 @@ def _points_3d_biopsy(
     name: str,
     clade_colors: Optional[dict[str, str]] = None,
 ):
-    """Cell markers recolored and enlarged to indicate biopsy membership.
+    """Return a 3-D scatter trace for biopsy cells, recolored and enlarged.
 
-    In default mode, aneuploid cells use *aneuploid_color* and euploid cells use
-    *euploid_color*.  In clade mode, aneuploid cells are colored by their clade
-    while euploid cells retain *euploid_color* (the biopsy hue).
+    In default mode, aneuploid cells use *aneuploid_color* and euploid cells
+    use *euploid_color*.  In clade mode, aneuploid cells are colored by their
+    clade while euploid cells retain *euploid_color*.
+
+    Args:
+        nodes: Biopsy nodes to render.
+        euploid_color: Fill color for euploid biopsy cells.
+        aneuploid_color: Fallback fill color for aneuploid biopsy cells.
+        size: Marker size in pixels.
+        name: Legend label for the trace.
+        clade_colors: Optional progenitor-id → color mapping from
+            :func:`build_clade_colors`.
+
+    Returns:
+        A :class:`plotly.graph_objects.Scatter3d` trace with ``mode="markers"``.
     """
     nodes = list(nodes)
     colors = [

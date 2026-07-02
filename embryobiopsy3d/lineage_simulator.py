@@ -110,7 +110,15 @@ class Embryo:
     def _record_erroneous_progenitor(
         self, progenitor: "Cell", is_aneuploid: bool
     ) -> None:
-        """Keep error_progenitors in sync with manual flag updates."""
+        """Synchronize ``error_progenitors`` after a manual erroneous-division update.
+
+        Args:
+            progenitor: Cell whose ``divides_erroneously`` flag was just set.
+            is_aneuploid: When ``True``, adds *progenitor* to
+                ``error_progenitors`` (if not already present).  When
+                ``False``, the progenitor is not removed — use
+                :func:`reset_flags` for a full reset.
+        """
         if self.error_progenitors is None:
             self.error_progenitors = []
         if is_aneuploid:

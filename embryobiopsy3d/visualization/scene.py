@@ -39,6 +39,11 @@ class SceneNode:
         in_second_biopsy: ``True`` when this leaf was selected in the second biopsy.
         is_first_center: ``True`` when this leaf is the center of the first biopsy.
         is_second_center: ``True`` when this leaf is the center of the second biopsy.
+        divides_erroneously: ``True`` when the cell is euploid but its division
+            produced aneuploid daughters (mitotic error progenitor).
+        error_progenitor: UUID of the ancestor whose erroneous division caused
+            this cell's aneuploidy, or ``None`` for euploid cells and cells
+            that are aneuploid for other reasons (e.g. meiotic error).
     """
 
     id: str
@@ -605,8 +610,16 @@ def scene_progenitor_rows(scene: EmbryoScene) -> list[dict[str, Any]]:
     """Return one row per erroneous-division progenitor node.
 
     A progenitor is a euploid internal cell whose division misfired, making
-    all its descendants aneuploid.  This table is useful for counting how many
-    independent mitotic errors occurred and at which generation each arose.
+    all its descendants aneuploid.  Useful for counting independent mitotic
+    errors and the generation at which each arose.
+
+    Args:
+        scene: Scene whose nodes to inspect.
+
+    Returns:
+        List of dicts with keys ``"id"``, ``"generation"``,
+        ``"generation_index"``, ``"aneuploid_descendants"``,
+        ``"lineage_x"``, and ``"lineage_y"``, sorted by generation then index.
     """
     # Build a fast lookup: progenitor_id → how many aneuploid descendants it caused.
     descendant_counts: dict[str, int] = {}
