@@ -162,7 +162,9 @@ def test_actual_distance_matches_center_distance():
 def test_rebiopsy_no_remaining_cells_returns_false_bare():
     """When new_leaves is empty and return_metadata=False, the function returns False."""
     embryo = make_embryo_with_leaves(make_leaves()[:5])
-    result = rebiopsy.rebiopsy_single_embryo(embryo, distance=0.5, return_metadata=False)
+    result = rebiopsy.rebiopsy_single_embryo(
+        embryo, distance=0.5, return_metadata=False
+    )
     assert result is False
 
 

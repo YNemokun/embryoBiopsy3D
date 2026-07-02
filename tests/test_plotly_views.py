@@ -100,7 +100,9 @@ def test_node_lookup_indexes_every_node_by_id():
 
 def test_edge_trace_3d_connects_two_nodes_with_valid_coords():
     scene = _two_node_scene()
-    trace = _edge_trace_3d(scene, scene.sibling_edges, color="#ff0000", width=2, opacity=0.5)
+    trace = _edge_trace_3d(
+        scene, scene.sibling_edges, color="#ff0000", width=2, opacity=0.5
+    )
     assert isinstance(trace, go.Scatter3d)
     assert trace.mode == "lines"
     # Two nodes produce [x1, x2, None] — three coordinate values per dimension.
@@ -109,7 +111,9 @@ def test_edge_trace_3d_connects_two_nodes_with_valid_coords():
 
 def test_edge_trace_3d_skips_edge_when_source_coordinate_is_none():
     scene = _two_node_scene(n1_x=None, n1_y=None, n1_z=None)
-    trace = _edge_trace_3d(scene, scene.sibling_edges, color="#ff0000", width=2, opacity=0.5)
+    trace = _edge_trace_3d(
+        scene, scene.sibling_edges, color="#ff0000", width=2, opacity=0.5
+    )
     # The None-coord source means the segment is skipped entirely.
     assert len(trace.x) == 0
 
@@ -121,7 +125,9 @@ def test_edge_trace_3d_skips_edge_when_source_coordinate_is_none():
 
 def test_edge_trace_2d_returns_scatter_with_line_mode():
     scene = _two_node_scene()
-    trace = _edge_trace_2d(scene, scene.lineage_edges, color="#aaaaaa", width=1.5, opacity=1.0)
+    trace = _edge_trace_2d(
+        scene, scene.lineage_edges, color="#aaaaaa", width=1.5, opacity=1.0
+    )
     assert isinstance(trace, go.Scatter)
     assert trace.mode == "lines"
     assert len(trace.x) == 3  # [x1, x2, None]

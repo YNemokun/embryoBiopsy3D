@@ -81,7 +81,9 @@ def test_run_analysis_raises_for_negative_generation_index(tmp_path):
 
 
 def test_run_analysis_raises_when_generation_index_exceeds_generations(tmp_path):
-    with pytest.raises(ValueError, match="generation indices cannot exceed total generations"):
+    with pytest.raises(
+        ValueError, match="generation indices cannot exceed total generations"
+    ):
         run_analysis(
             generations=4,
             generation_index_values=[5],
