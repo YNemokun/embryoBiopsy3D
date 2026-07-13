@@ -9,6 +9,7 @@ biopsy and visualization workflows.
 import uuid
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Optional
 
 import numpy as np
@@ -606,6 +607,27 @@ def generate_tree(
 # -----------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=None)
+def _coordinates_generate_radians_cached(n: int) -> np.ndarray:
+    """Cached core implementation of :func:`coordinates_generate_radians`.
+
+    Depends only on *n* (no RNG involved), so results are memoized across the
+    small number of distinct layer sizes used throughout a sweep. The
+    returned array is marked read-only so an accidental in-place mutation by
+    a caller cannot corrupt the cached value for future calls/callers.
+    """
+    if n <= 0:
+        result = np.zeros((0, 2), dtype=float)
+    else:
+        golden_ratio = (1 + 5**0.5) / 2
+        i = arange(n)
+        theta = (2 * pi * i / golden_ratio) % (2 * pi)
+        phi = arccos(1 - 2 * (i + 0.5) / n)
+        result = np.c_[theta, phi]
+    result.setflags(write=False)
+    return result
+
+
 def coordinates_generate_radians(n: int) -> np.ndarray:
     """Generate near-uniform spherical coordinates using the Fibonacci / golden-angle method.
 
@@ -614,15 +636,13 @@ def coordinates_generate_radians(n: int) -> np.ndarray:
 
     Returns:
         Array of shape ``(n, 2)`` with columns ``[theta, phi]`` in radians,
-        where *theta* ∈ ``[0, 2π)`` and *phi* ∈ ``[0, π]``.
+        where *theta* ∈ ``[0, 2π)`` and *phi* ∈ ``[0, π]``. Results are
+        memoized by *n*; the returned array is a writable copy of the cached
+        value, so callers may not mutate the shared cache even though the
+        cache lookup itself is O(1).
     """
-    if n <= 0:
-        return np.zeros((0, 2), dtype=float)
-    golden_ratio = (1 + 5**0.5) / 2
-    i = arange(n)
-    theta = (2 * pi * i / golden_ratio) % (2 * pi)
-    phi = arccos(1 - 2 * (i + 0.5) / n)
-    return np.c_[theta, phi]
+    cached = _coordinates_generate_radians_cached(n)
+    return cached.copy()
 
 
 def _angles_to_cartesian(theta: float, phi: float, radius: float) -> np.ndarray:
@@ -737,7 +757,6 @@ def _generation_targets(
     rng: Optional[np.random.Generator] = None,
 ) -> tuple[list["Cell"], np.ndarray, list[tuple["Cell", "Cell"]]]:
     """Return child ideals and child ordering for one generation."""
-    child_ideal_angles = []
     next_layer = []
     sibling_pairs = []
     rng = _ensure_rng(rng)
@@ -746,10 +765,23 @@ def _generation_targets(
     # generate a list of angles for beta0
     beta0_angles = 2 * pi * arange(len(previous_layer)) * golden_step
 
+    # First pass (unchanged control flow / RNG usage): identify dividing
+    # parents in order, draw beta0 for each via rng.integers exactly as
+    # before (same call count/order matters for seeded reproducibility),
+    # and collect their layer_position angles. The actual per-child ideal
+    # angle math is then done in a single vectorized batch below instead of
+    # one Python-level call per child.
+    active_parents = []
+    parent_theta_list = []
+    parent_phi_list = []
+    beta0_list = []
     for parent_idx, parent in enumerate(previous_layer):
         child_count = len(parent.children)
         if child_count == 0:
             continue
+        if child_count != 2:
+            # should not happen
+            raise ValueError("child count is not 2")
 
         # Calculate base dispersal direction
         parent_theta = float(parent.layer_position[1])
@@ -757,30 +789,46 @@ def _generation_targets(
         # randomly select an angle from beta0_angles
         beta0 = beta0_angles[rng.integers(0, len(beta0_angles))]
 
-        for child_idx, child in enumerate(parent.children):
-            if child_count == 2:
-                # Keep sibling opposite around the parent
-                beta = beta0 + (pi * child_idx)
-            else:
-                # should not happen
-                raise ValueError("child count is not 2")
-            child_ideal_angles.append(
-                # calculate the ideal theta and phi for the child
-                _ideal_angles_from_parent(
-                    parent_theta,
-                    parent_phi,
-                    alpha=alpha,
-                    beta=beta,
-                )
-            )
-            next_layer.append(child)
+        active_parents.append(parent)
+        parent_theta_list.append(parent_theta)
+        parent_phi_list.append(parent_phi)
+        beta0_list.append(beta0)
+
+        next_layer.extend(parent.children)
 
         if generation == total_layers - 1:
             sibling_pairs.append(tuple(parent.children))
 
-    child_ideal_angles = np.asarray(child_ideal_angles, dtype=float)
-    if child_ideal_angles.size == 0:
-        child_ideal_angles = np.zeros((0, 2), dtype=float)
+    if not active_parents:
+        return next_layer, np.zeros((0, 2), dtype=float), sibling_pairs
+
+    parent_theta_arr = np.asarray(parent_theta_list, dtype=float)
+    parent_phi_arr = np.asarray(parent_phi_list, dtype=float)
+    beta0_arr = np.asarray(beta0_list, dtype=float)
+
+    # child_idx is always 0 or 1 (child_count == 2 enforced above); broadcast
+    # beta across both children for every parent in one shot: shape (P, 2).
+    child_idx_arr = np.asarray([0.0, 1.0], dtype=float)
+    beta = beta0_arr[:, None] + pi * child_idx_arr[None, :]
+
+    parent_theta_col = parent_theta_arr[:, None]
+    parent_phi_col = parent_phi_arr[:, None]
+
+    # Same formula as _ideal_angles_from_parent, vectorized over all
+    # (parent, child) pairs at once.
+    sin_phi = np.sin(parent_phi_col)
+    denom = np.maximum(np.abs(sin_phi), 1e-3)
+    dphi = alpha * np.cos(beta)
+    dtheta = alpha * np.sin(beta) / denom
+
+    child_theta = np.mod(parent_theta_col + dtheta, 2 * pi)
+
+    child_phi_raw = np.mod(parent_phi_col + dphi, 2 * pi)
+    child_phi = np.where(child_phi_raw > pi, 2 * pi - child_phi_raw, child_phi_raw)
+
+    # Flatten in the same parent-major, child-minor order as the original
+    # nested Python loop (child 0 then child 1 for each parent in turn).
+    child_ideal_angles = np.stack([child_theta, child_phi], axis=-1).reshape(-1, 2)
 
     return next_layer, child_ideal_angles, sibling_pairs
 
