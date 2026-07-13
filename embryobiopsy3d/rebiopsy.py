@@ -219,7 +219,11 @@ def rebiopsy_single_embryo(
         return False
 
     # controlled randomness
-    sampling_scheme = Sampling(new_leaves, rng=rng)
+    # new_leaves is embryo.leaves minus the standard biopsy leaves (~98%
+    # overlap in practice), so slice the already-computed pairwise distance
+    # submatrix out of the first Sampling instead of recomputing it from
+    # scratch — same result, roughly half the cost.
+    sampling_scheme = Sampling.from_parent(sampling_scheme, new_leaves, rng=rng)
 
     # do another biopsy at a given distance
     center_leaf = None

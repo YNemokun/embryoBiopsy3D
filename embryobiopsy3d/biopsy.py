@@ -46,6 +46,64 @@ class Sampling:
         self._index_map = {cell: idx for idx, cell in enumerate(self.leaves)}
         self._sorted_cache = {}
 
+    @classmethod
+    def from_parent(
+        cls,
+        parent: "Sampling",
+        leaves: list["Cell"],
+        rng: Optional[np.random.Generator] = None,
+    ) -> "Sampling":
+        """Build a :class:`Sampling` over a subset of *parent*'s leaves cheaply.
+
+        When *leaves* is (a subset of) the leaves already sampled in *parent*,
+        the pairwise angular distances are identical for any shared pair — so
+        instead of recomputing the full ``coords @ coords.T`` + ``arccos``
+        distance matrix from scratch, this slices the matching submatrix out
+        of ``parent._dist_matrix`` by index. Produces byte-identical results
+        to ``Sampling(leaves, rng=rng)`` at a fraction of the cost.
+
+        Args:
+            parent: An already-constructed :class:`Sampling` whose leaves are
+                a superset of *leaves*.
+            leaves: Leaf cells to include in the new sampling.  Cells without
+                a ``position`` attribute are silently dropped, matching
+                ``__init__``.  Every remaining cell must already be indexed in
+                ``parent._index_map`` (i.e. was part of ``parent.leaves``).
+            rng: Optional random generator.  A fresh default generator is
+                created when *rng* is ``None``.
+
+        Returns:
+            A new :class:`Sampling` instance over *leaves*.
+
+        Raises:
+            ValueError: If no cell in *leaves* has a position set, or if a
+                leaf is not present in *parent*'s index map (i.e. this is not
+                actually a subset of the parent's leaves — fall back to
+                ``Sampling(leaves, rng=rng)`` in that case).
+        """
+        filtered_leaves = [cell for cell in leaves if cell.position is not None]
+        if not filtered_leaves:
+            raise ValueError(
+                "Sampling: leaves must have .position set (use build_embryo first)."
+            )
+        try:
+            parent_indices = [parent._index_map[cell] for cell in filtered_leaves]
+        except KeyError as exc:
+            raise ValueError(
+                "Sampling.from_parent: leaves must be a subset of parent.leaves."
+            ) from exc
+
+        instance = cls.__new__(cls)
+        instance.leaves = filtered_leaves
+        instance.rng = _ensure_rng(rng)
+        # Slice the submatrix for the shared leaves out of the parent's
+        # already-computed distance matrix instead of recomputing it.
+        idx_arr = np.asarray(parent_indices, dtype=int)
+        instance._dist_matrix = parent._dist_matrix[np.ix_(idx_arr, idx_arr)]
+        instance._index_map = {cell: idx for idx, cell in enumerate(filtered_leaves)}
+        instance._sorted_cache = {}
+        return instance
+
     def dist_on_sphere(
         self, point_a: NDArray[np.float64], point_b: NDArray[np.float64]
     ) -> float:
