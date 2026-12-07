@@ -104,10 +104,17 @@ def rebiopsy_at_error_rate(
         )
         coords_cache = baseline_embryo.coords
 
+    # clear flags as the tree is reused across trials
+    error_progenitors = []
+
     for i in range(n_trials):
         # generate aneuploidy
         mutated_cells = apply_error_rates(
-            root, meio_rate=p_meio, mito_rate=p_mito, rng=rng
+            root,
+            meio_rate=p_meio,
+            mito_rate=p_mito,
+            rng=rng,
+            error_progenitors=error_progenitors,
         )
         # generate the embryo with the same tree, just apply the error rates
         embryo = build_embryo(
@@ -140,7 +147,7 @@ def rebiopsy_at_error_rate(
         meta["concordance"] = float(meta.get("match", False))
         rows.append(meta)
         # reset for next trial
-        reset_flags(mutated_cells)
+        reset_flags(mutated_cells, error_progenitors)
 
     return rows
 

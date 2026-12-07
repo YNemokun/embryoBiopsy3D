@@ -7,6 +7,7 @@ from embryobiopsy3d import rebiopsy
 from embryobiopsy3d.lineage_simulator import (
     Cell,
     build_embryo as ls_build_embryo,
+    generate_tree,
 )
 
 
@@ -114,6 +115,53 @@ def test_rebiopsy_at_error_rate_reproducible_with_seed():
         assert a["standard_category"] == b["standard_category"]
         assert a["second_category"] == b["second_category"]
         assert a["concordance"] == b["concordance"]
+
+
+def _all_nodes(root):
+    nodes, stack = [], [root]
+    while stack:
+        node = stack.pop()
+        nodes.append(node)
+        stack.extend(node.children)
+    return nodes
+
+
+def test_rebiopsy_at_error_rate_leaves_shared_tree_clean():
+    """Every error flag is reset after the trials, including ``divides_erroneously``."""
+    root, leaves, sibling_pairs = generate_tree(generations=5)
+    rebiopsy.rebiopsy_at_error_rate(
+        p_mito=0.3,
+        p_meio=0.2,
+        dispersal=0.0,
+        distance=0.5,
+        root=root,
+        leaves=leaves,
+        sibling_pairs=sibling_pairs,
+        n_trials=10,
+        seed=7,
+    )
+    for node in _all_nodes(root):
+        assert node.is_aneuploid is False
+        assert node.divides_erroneously is False
+        assert node.error_progenitor is None
+
+
+def test_rebiopsy_at_error_rate_trials_do_not_inherit_errors():
+    """A zero-error run on a reused tree stays euploid after a high-error run."""
+    root, leaves, sibling_pairs = generate_tree(generations=5)
+    shared = dict(
+        dispersal=0.0,
+        distance=0.5,
+        root=root,
+        leaves=leaves,
+        sibling_pairs=sibling_pairs,
+        n_trials=5,
+        seed=7,
+    )
+    rebiopsy.rebiopsy_at_error_rate(p_mito=0.5, p_meio=0.0, **shared)
+    rows = rebiopsy.rebiopsy_at_error_rate(p_mito=0.0, p_meio=0.0, **shared)
+    assert all(r["standard_category"] == "euploid" for r in rows)
+    assert all(r["second_category"] == "euploid" for r in rows)
 
 
 def test_rebiopsy_returns_error_metadata_when_no_remaining_cells():
