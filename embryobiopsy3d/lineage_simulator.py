@@ -8,7 +8,7 @@ biopsy and visualization workflows.
 
 import uuid
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Optional
 
@@ -49,12 +49,79 @@ def _ensure_rng(
 
 
 @dataclass
+class ICMConfig:
+    """Settings for simulating the inner cell mass (ICM).
+
+    The ICM sits at a fixed location (``center``) inside the embryo.  At each
+    wave generation, the trophectoderm (TE) cells closest to that location
+    divide asymmetrically: one daughter stays in the TE, the other moves
+    inside and becomes ICM.  ICM cells keep dividing but are never placed on
+    the surface or biopsied.
+
+    Attributes:
+        waves: Maps a generation to how many TE cells at that generation
+            divide asymmetrically, e.g. ``{3: 3, 4: 4}`` for the 8→16 and
+            16→32 cell waves.  Generations must be at least 2, because
+            generations 0 and 1 use fixed placement slots.
+        center: Unit vector pointing at the ICM location, or ``None`` to draw
+            one at random during placement.  Normalized on construction.
+    """
+
+    waves: dict[int, int]
+    center: Optional[np.ndarray] = None
+
+    def __post_init__(self) -> None:
+        """Validate and normalize ``waves`` and ``center``.
+
+        Raises:
+            ValueError: If a wave generation is below 2, a count is negative,
+                either is not an integer, or ``center`` is not a finite,
+                non-zero 3-vector.
+        """
+        waves = {}
+        for generation, count in dict(self.waves).items():
+            if int(generation) != generation or generation < 2:
+                raise ValueError("ICM wave generations must be integers >= 2.")
+            if int(count) != count or count < 0:
+                raise ValueError("ICM wave counts must be non-negative integers.")
+            waves[int(generation)] = int(count)
+        self.waves = dict(sorted(waves.items()))
+
+        if self.center is not None:
+            center = np.asarray(self.center, dtype=float)
+            if center.shape != (3,) or not np.all(np.isfinite(center)):
+                raise ValueError("ICM center must be a finite 3-vector.")
+            norm = np.linalg.norm(center)
+            if norm == 0:
+                raise ValueError("ICM center must be non-zero.")
+            self.center = center / norm
+
+    def check_generations(self, generations: int) -> None:
+        """Check that every wave generation divides within the simulated tree.
+
+        Args:
+            generations: Number of division rounds in the tree.
+
+        Raises:
+            ValueError: If a wave generation is ``>= generations`` (its cells
+                never divide, so no daughter can move inside).
+        """
+        too_late = [g for g in self.waves if g >= generations]
+        if too_late:
+            raise ValueError(
+                f"ICM wave generations {too_late} must be below generations={generations}."
+            )
+
+
+@dataclass
 class Embryo:
     """Container for all simulated embryo state after tree generation and placement.
 
     Attributes:
         root: Root cell of the lineage tree (generation 0).
-        leaves: Ordered list of final-generation leaf cells.
+        leaves: Ordered list of final-generation leaf cells on the surface
+            (trophectoderm).  These are the cells that can be biopsied; ICM
+            leaves are kept separately in ``icm_leaves``.
         sibling_pairs: Pairs of sibling leaf cells at the last generation.
         coords: ``(N, 3)`` array of Cartesian unit-vector positions for leaves,
             or ``None`` before placement.
@@ -65,6 +132,14 @@ class Embryo:
             application.  Used for efficient state reset between trials.
         id_dict: UUID → Cell lookup table for O(1) node retrieval.
         generation_layers: ``generation_layers[g]`` lists all cells at generation *g*.
+        icm_config: ICM settings used to build this embryo, or ``None`` when
+            no ICM was simulated.
+        icm_center: Unit vector of the ICM location, or ``None``.
+        icm_location_leaf: The surface (TE) leaf closest to ``icm_center``,
+            used to bias biopsies away from the ICM, or ``None``.
+        icm_leaves: Final-generation ICM cells (empty without an ICM).
+        icm_progenitors: TE cells whose division sent one daughter into the
+            ICM (empty without an ICM).
     """
 
     root: "Cell"
@@ -83,6 +158,11 @@ class Embryo:
     )
     id_dict: Optional[dict[str, "Cell"]] = None  # fast lookup by UUID
     generation_layers: Optional[list[list["Cell"]]] = None  # index leaves by generation
+    icm_config: Optional[ICMConfig] = None  # ICM settings; None means no ICM
+    icm_center: Optional[np.ndarray] = None  # unit vector of the ICM location
+    icm_location_leaf: Optional["Cell"] = None  # TE leaf closest to the ICM
+    icm_leaves: list["Cell"] = field(default_factory=list)  # final-generation ICM
+    icm_progenitors: list["Cell"] = field(default_factory=list)  # asymmetric dividers
 
     def _record_affected_cells(
         self, affected: list["Cell"], is_aneuploid: bool
@@ -248,6 +328,10 @@ class Cell:
             during bottom-up sphere placement, or ``None`` before placement.
         is_dead: Reserved for future early-cell-death simulation.
         is_aneuploid: ``True`` when the cell carries a chromosomal error.
+        is_icm: ``True`` for inner cell mass cells: they divide but are never
+            placed on the surface or biopsied.
+        is_icm_progenitor: ``True`` for a surface (TE) cell whose division
+            sends one daughter into the ICM.
     """
 
     def __init__(self, parent=None, generation=0):
@@ -266,12 +350,15 @@ class Cell:
         self.error_progenitor = (
             None  # the ancestor cell whose division causes the aneuploidy in the tree
         )
+        self.is_icm = False  # inner cell mass: divides, but never placed or biopsied
+        self.is_icm_progenitor = False  # TE cell whose division sends a daughter inside
 
     def __repr__(self):  # for debug, changing the print behavior
         return (
             f"\n Cell(id={self.id[:8]}, "
             f"gen={self.generation}, "
             f"aneuploid={self.is_aneuploid}, "
+            f"icm={self.is_icm}, "
             f"divides_erroneously={self.divides_erroneously}, "
             f"error_progenitor={self.error_progenitor}, "
             f"pos={self.position}, "
